@@ -6,6 +6,7 @@ namespace LootTracker
     using System.Runtime.InteropServices;
     using System.Text;
     using GameHelper;
+    using GameHelper.Localization;
     using GameHelper.Plugin;
     using GameHelper.RemoteEnums;
     using ImGuiNET;
@@ -106,6 +107,14 @@ namespace LootTracker
 
         // UI icons (64x64 PNG in icons\), name (filename w/o ext) -> ImGui texture handle.
         private readonly Dictionary<string, IntPtr> iconHandles = new(StringComparer.OrdinalIgnoreCase);
+
+        // UI localization: dictionaries in <plugin>/Localization/<lang-code>.json, resolved against GameHelper's
+        // selected UI language (OverlayLocalization.CurrentLanguage), fallback en-US.json then the English literal.
+        // Lazy so it's ready even if a Draw* runs before OnEnable.
+        private PluginLocalization? loc;
+        private PluginLocalization Loc => this.loc ??= new PluginLocalization(this.DllDirectory);
+        private string L(string key, string fallback) => this.Loc.T(key, fallback);
+        private string LF(string key, string fallback, params object[] args) => this.Loc.F(key, fallback, args);
 
         private string SettingPathname => Path.Join(this.DllDirectory, "config", "settings.txt");
         private string PriceCachePathname => Path.Join(this.DllDirectory, "config", "prices.json");
@@ -307,91 +316,96 @@ namespace LootTracker
         public override void DrawSettings()
         {
             // Collapsed-by-default group for the HUD layout knobs (no DefaultOpen flag = starts closed).
-            if (ImGui.CollapsingHeader("Settings"))
+            if (ImGui.CollapsingHeader(this.Loc.Title("lt.settings", "Settings", "lt_settings")))
             {
-                ImGui.SeparatorText("Compact bar (hideout)");
-                ImGui.SliderFloat("Compact bar height (px)", ref this.Settings.CompactHeight, 70f, 200f, "%.0f");
-                ImGui.SliderFloat("Compact bar width (px)", ref this.Settings.CompactWidth, 200f, 1920f, "%.0f");
-                ImGui.TextDisabled("Requested width of the compact bar. Capped to the experience-bar width, so it\n" +
-                    "never extends past the XP bar regardless of this value.");
-                ImGui.SliderInt("History size", ref this.Settings.HistorySize, 5, 200);
-                ImGui.TextDisabled("Completed-map rows kept in the session history (table + memory); oldest dropped past this.");
+                ImGui.SeparatorText(this.L("lt.compact_bar", "Compact bar (hideout)"));
+                ImGui.SliderFloat(this.L("lt.compact_height", "Compact bar height (px)"), ref this.Settings.CompactHeight, 70f, 200f, "%.0f");
+                ImGui.SliderFloat(this.L("lt.compact_width", "Compact bar width (px)"), ref this.Settings.CompactWidth, 200f, 1920f, "%.0f");
+                ImGui.TextDisabled(this.L("lt.compact_width_hint",
+                    "Requested width of the compact bar. Capped to the experience-bar width, so it\n" +
+                    "never extends past the XP bar regardless of this value."));
+                ImGui.SliderInt(this.L("lt.history_size", "History size"), ref this.Settings.HistorySize, 5, 200);
+                ImGui.TextDisabled(this.L("lt.history_size_hint", "Completed-map rows kept in the session history (table + memory); oldest dropped past this."));
 
                 ImGui.Spacing();
-                ImGui.SeparatorText("Bars (map strip + compact)");
-                ImGui.Checkbox("Anchor to right side", ref this.Settings.BarOnRight);
-                ImGui.SliderFloat("Offset from bottom (px)", ref this.Settings.BarBottomOffset, 0f, 300f, "%.0f");
-                ImGui.TextDisabled("Distance the bars sit up from the bottom of the game window. Raise it until\n" +
-                    "they clear the experience bar / skill bar at your resolution and UI scale.");
-                ImGui.SliderFloat("Bar opacity", ref this.Settings.BarOpacity, 0f, 1f, "%.2f");
-                ImGui.SliderFloat("UI scale", ref this.Settings.UiScale, 0.5f, 2f, "%.2f");
-                ImGui.TextDisabled("Manual multiplier on top of the automatic game-UI scale (window height / 1600).\n" +
-                    "Font and fixed widths scale with it, so the bars match the HUD across resolutions.");
-                ImGui.Checkbox("Show kill counts", ref this.Settings.ShowKills);
-                ImGui.TextDisabled("Per-rarity monsters slain this run (Normal · Magic · Rare · Unique).");
+                ImGui.SeparatorText(this.L("lt.bars", "Bars (map strip + compact)"));
+                ImGui.Checkbox(this.L("lt.anchor_right", "Anchor to right side"), ref this.Settings.BarOnRight);
+                ImGui.SliderFloat(this.L("lt.offset_bottom", "Offset from bottom (px)"), ref this.Settings.BarBottomOffset, 0f, 300f, "%.0f");
+                ImGui.TextDisabled(this.L("lt.offset_bottom_hint",
+                    "Distance the bars sit up from the bottom of the game window. Raise it until\n" +
+                    "they clear the experience bar / skill bar at your resolution and UI scale."));
+                ImGui.SliderFloat(this.L("lt.bar_opacity", "Bar opacity"), ref this.Settings.BarOpacity, 0f, 1f, "%.2f");
+                ImGui.SliderFloat(this.L("lt.ui_scale", "UI scale"), ref this.Settings.UiScale, 0.5f, 2f, "%.2f");
+                ImGui.TextDisabled(this.L("lt.ui_scale_hint",
+                    "Manual multiplier on top of the automatic game-UI scale (window height / 1600).\n" +
+                    "Font and fixed widths scale with it, so the bars match the HUD across resolutions."));
+                ImGui.Checkbox(this.L("lt.show_kills", "Show kill counts"), ref this.Settings.ShowKills);
+                ImGui.TextDisabled(this.L("lt.show_kills_hint", "Per-rarity monsters slain this run (Normal · Magic · Rare · Unique)."));
 
                 ImGui.Spacing();
-                ImGui.SeparatorText("Pickup notifications");
-                ImGui.Checkbox("Show pickup toasts", ref this.Settings.ShowPickupToasts);
-                ImGui.TextDisabled("A brief toast (item name + value) above the map strip when you pick an item up.\n" +
-                    "Up to 3 at once; same-item pickups merge. Only while actively on a map.");
+                ImGui.SeparatorText(this.L("lt.pickup_notifs", "Pickup notifications"));
+                ImGui.Checkbox(this.L("lt.show_toasts", "Show pickup toasts"), ref this.Settings.ShowPickupToasts);
+                ImGui.TextDisabled(this.L("lt.show_toasts_hint",
+                    "A brief toast (item name + value) above the map strip when you pick an item up.\n" +
+                    "Up to 3 at once; same-item pickups merge. Only while actively on a map."));
                 ImGui.BeginDisabled(!this.Settings.ShowPickupToasts);
-                ImGui.SliderFloat("Min value to notify (ex)", ref this.Settings.NotifyMinEx, 20f, 200f, "%.0f");
-                ImGui.TextDisabled("Only pickups worth at least this many Exalted toast. Unpriced items never toast.");
-                ImGui.SliderFloat("Toast duration (s)", ref this.Settings.NotifyDurationSec, 1f, 6f, "%.1f");
+                ImGui.SliderFloat(this.L("lt.notify_min", "Min value to notify (ex)"), ref this.Settings.NotifyMinEx, 20f, 200f, "%.0f");
+                ImGui.TextDisabled(this.L("lt.notify_min_hint", "Only pickups worth at least this many Exalted toast. Unpriced items never toast."));
+                ImGui.SliderFloat(this.L("lt.toast_duration", "Toast duration (s)"), ref this.Settings.NotifyDurationSec, 1f, 6f, "%.1f");
                 ImGui.EndDisabled();
 
                 ImGui.Spacing();
-                ImGui.SeparatorText("Display");
-                ImGui.Checkbox("Show prices only in Divine", ref this.Settings.ShowPricesInDivineOnly);
-                ImGui.TextDisabled("Hide the Exalted figures everywhere on the overlay and show Divine instead\n" +
-                    "(including fractions, e.g. 0.5 div). Falls back to Exalted until the rate is known.");
+                ImGui.SeparatorText(this.L("lt.display", "Display"));
+                ImGui.Checkbox(this.L("lt.divine_only", "Show prices only in Divine"), ref this.Settings.ShowPricesInDivineOnly);
+                ImGui.TextDisabled(this.L("lt.divine_only_hint",
+                    "Hide the Exalted figures everywhere on the overlay and show Divine instead\n" +
+                    "(including fractions, e.g. 0.5 div). Falls back to Exalted until the rate is known."));
             }
 
             ImGui.Spacing();
-            if (ImGui.Button("New session"))
+            if (ImGui.Button(this.L("lt.new_session", "New session")))
             {
                 this.ResetSession();
             }
 
             ImGui.SameLine(0f, 20f);
-            if (ImGui.Button("View session history"))
+            if (ImGui.Button(this.L("lt.view_history", "View session history")))
             {
                 this.LoadSessions();
                 this.showSessionHistory = true;
             }
 
-            ImGui.SliderInt("Sessions to keep", ref this.Settings.MaxSessions, 1, 200);
-            ImGui.TextDisabled("Older sessions are deleted once this many are stored. A session is saved on \"New session\".");
+            ImGui.SliderInt(this.L("lt.sessions_keep", "Sessions to keep"), ref this.Settings.MaxSessions, 1, 200);
+            ImGui.TextDisabled(this.L("lt.sessions_keep_hint", "Older sessions are deleted once this many are stored. A session is saved on \"New session\"."));
 
             ImGui.Spacing();
-            ImGui.SeparatorText("Active session");
+            ImGui.SeparatorText(this.L("lt.active_session", "Active session"));
             this.DrawActiveSessionTable();
 
             ImGui.Spacing();
             ImGui.Separator();
 
-            ImGui.SeparatorText("Pricing");
-            ImGui.InputText("League", ref this.Settings.League, 64);
-            ImGui.SliderInt("Refresh interval (min)", ref this.Settings.CacheTtlMinutes, 5, 60);
+            ImGui.SeparatorText(this.L("lt.pricing", "Pricing"));
+            ImGui.InputText(this.L("lt.league", "League"), ref this.Settings.League, 64);
+            ImGui.SliderInt(this.L("lt.refresh_interval", "Refresh interval (min)"), ref this.Settings.CacheTtlMinutes, 5, 60);
 
             var status = this.priceCache.Status;
             string statusText = status switch
             {
-                PriceSyncStatus.Syncing => "syncing…",
+                PriceSyncStatus.Syncing => this.L("lt.status_syncing", "syncing…"),
                 PriceSyncStatus.Ready => this.priceCache.LastSyncUtc == DateTime.MinValue
-                    ? "ready (no data yet)"
-                    : $"updated {FormatRelative(this.priceCache.LastSyncUtc)} ago",
-                PriceSyncStatus.Error => $"error: {this.priceCache.LastError}",
-                _ => "idle",
+                    ? this.L("lt.status_ready_nodata", "ready (no data yet)")
+                    : this.LF("lt.status_updated_ago", "updated {0} ago", FormatRelative(this.priceCache.LastSyncUtc)),
+                PriceSyncStatus.Error => this.LF("lt.status_error", "error: {0}", this.priceCache.LastError),
+                _ => this.L("lt.status_idle", "idle"),
             };
-            ImGui.Text($"Status: {statusText}");
-            ImGui.Text($"Items cached: {this.priceCache.PriceCount}");
+            ImGui.Text(this.LF("lt.status_label", "Status: {0}", statusText));
+            ImGui.Text(this.LF("lt.items_cached", "Items cached: {0}", this.priceCache.PriceCount));
             if (this.priceCache.DivineToExaltedRate > 0)
-                ImGui.Text($"1 Divine = {this.priceCache.DivineToExaltedRate:F2} Exalted");
+                ImGui.Text(this.LF("lt.divine_rate", "1 Divine = {0:F2} Exalted", this.priceCache.DivineToExaltedRate));
 
             ImGui.BeginDisabled(status == PriceSyncStatus.Syncing);
-            if (ImGui.Button("Refresh now"))
+            if (ImGui.Button(this.L("lt.refresh_now", "Refresh now")))
                 this.priceCache.StartRefresh(this.Settings.League, this.PriceCachePathname);
             ImGui.EndDisabled();
         }
