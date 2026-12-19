@@ -62,16 +62,19 @@ namespace LootTracker
         // Show a brief toast (item name + value) when an item is picked up on a map. Off by default.
         public bool ShowPickupToasts = false;
 
-        // Only toast a pickup whose poe.ninja value is at least this many Exalted. Unpriced pickups
+        // Only toast a pickup whose poe.ninja value is at least this many Chaos. Unpriced pickups
         // (no listed value) never toast. Keeps everything but the worthwhile drops off the stack.
+        public float NotifyMinChaos = 5f;
+
+        // Legacy Exalted threshold; only used while the Chaos rate is unknown (no UI).
         public float NotifyMinEx = 20f;
 
         // How long each toast stays on screen before it fades out (seconds; the last ~0.6s is the fade).
         public float NotifyDurationSec = 2.5f;
 
-        // Show all overlay values in Divine only: hide the Exalted figures (map strip, compact bar,
+        // Show all overlay values in Divine only: hide the Chaos figures (map strip, compact bar,
         // toasts) and show the Divine equivalent instead, including fractions (e.g. 0.5 div). Falls back
-        // to Exalted while the Divine→Exalted rate is unknown.
+        // to the primary unit (Chaos, or Exalted while the Chaos rate is unknown) while the Divine rate is unknown.
         public bool ShowPricesInDivineOnly = false;
     }
 }

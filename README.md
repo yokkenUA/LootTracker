@@ -2,7 +2,7 @@
 
 A [GH](https://github.com/Gordin/GameHelper2) plugin that tracks a mapping **session**: it times each
 map run, reads what you pick up straight from inventory memory, prices it via [poe.ninja](https://poe.ninja)
-(in Exalted / Divine Orbs), tallies kills per rarity, and keeps a browsable on-disk history of past
+(shown in Chaos Orbs, with Divine alongside; stored internally in Exalted), tallies kills per rarity, and keeps a browsable on-disk history of past
 sessions — all on a slim overlay that stays out of the way.
 
 While on a map it shows a thin strip pinned just above the experience bar; back in the hideout it
@@ -12,7 +12,7 @@ the middle of the screen.
 ## Features
 
 - **Map strip (on maps).** A slim, click-through line above the experience bar: current map name, run
-  timer, profit so far (Exalted + Divine), and per-rarity kill counts (Normal · Magic · Rare · Unique).
+  timer, profit so far (Chaos + Divine), and per-rarity kill counts (Normal · Magic · Rare · Unique).
 - **Compact hideout bar.** A wide bar anchored into the unused band above the bottom HUD, showing the
   session at a glance: New-session button, session time, maps completed, average time per map, average
   profit, total Divine and Divine/hour, plus a table of recent map runs. Auto-hides while the Atlas /
@@ -21,7 +21,7 @@ the middle of the screen.
   against a per-run baseline — no screen OCR, no manual entry. Unpriceable items are simply skipped.
 - **Language-independent pricing.** Items are matched to poe.ninja via the game's own art/metadata
   identifiers rather than localized names, so it works on any client language. Prices are cached on
-  disk with a configurable TTL, and totals use the live Divine→Exalted rate.
+  disk with a configurable TTL, and totals use the live Divine→Chaos rate.
 - **Per-run kill tally.** Monsters are counted on their alive→dead transition using the core entity
   state, throttled and read once per monster — cheap enough to leave on permanently.
 - **Map-run resume by hash.** Leaving a map to the hideout banks its progress into the history; on
@@ -102,8 +102,11 @@ Below the header:
 | **League** | `Runes of Aldur` | poe.ninja PoE2 league slug; update each league launch. |
 | **Refresh interval (min)** | `60` | How long cached prices stay valid before a re-fetch (5–60). |
 
-The Pricing section also shows the cache status (last sync, items cached, Divine→Exalted rate) and a
+The Pricing section also shows the cache status (last sync, items cached, Divine→Chaos rate) and a
 **Refresh now** button.
+
+Values are shown in **Chaos** (suffix `c`); until poe.ninja's Chaos rate is known, and for saved
+sessions that predate it, Exalted is shown instead. The pickup-toast threshold is set in Chaos.
 
 ## Credits
 

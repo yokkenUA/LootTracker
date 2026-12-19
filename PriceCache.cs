@@ -60,7 +60,7 @@ namespace LootTracker
         // Reading rates.exalted unconditionally therefore returned 0 in Forbidden Rites, every price
         // became primaryValue * 0, and the panel showed no prices at all while the requests all
         // answered 200 with full rows -- nothing in the fetch path looked wrong.
-        private static void ReadRates(JObject parsed, out double baseToEx, out double divToEx)
+        private static void ReadRates(JObject parsed, out double baseToEx, out double divToEx, out double chaosToEx)
         {
             var core = parsed["core"];
             var rates = core?["rates"];
@@ -74,6 +74,9 @@ namespace LootTracker
             baseToEx = Per("exalted");
             var divPerBase = Per("divine");
             divToEx = divPerBase > 0 ? baseToEx / divPerBase : 0;
+            // Exalted per 1 Chaos (display unit); 0 when either currency is unpriced.
+            var chaosPerBase = Per("chaos");
+            chaosToEx = baseToEx > 0 && chaosPerBase > 0 ? baseToEx / chaosPerBase : 0;
         }
 
 
@@ -97,6 +100,7 @@ namespace LootTracker
         public DateTime LastSyncUtc { get; private set; } = DateTime.MinValue;
         public string LastError { get; private set; } = string.Empty;
         public double DivineToExaltedRate { get; private set; }
+        public double ChaosToExaltedRate { get; private set; }
 
         public int PriceCount
         {
@@ -176,6 +180,7 @@ namespace LootTracker
                         ? new Dictionary<string, string>(dto.ArtNames, StringComparer.Ordinal)
                         : new Dictionary<string, string>(StringComparer.Ordinal);
                     this.DivineToExaltedRate = dto.DivineToExaltedRate;
+                    this.ChaosToExaltedRate = dto.ChaosToExaltedRate;
                     this.LastSyncUtc = dto.LastSyncUtc;
                     this.Status = PriceSyncStatus.Ready;
                 }
@@ -213,6 +218,7 @@ namespace LootTracker
                 var aggregatedArt = new Dictionary<string, double>(StringComparer.Ordinal);
                 var aggregatedArtNames = new Dictionary<string, string>(StringComparer.Ordinal);
                 double divToEx = 0;
+                double chaosToEx = 0;
 
                 // The API expects the economyLeagues `name` verbatim ("Runes of Aldur"), NOT the web
                 // slug ("runesofaldur") — the slug yields 200 with an empty body.
@@ -246,8 +252,9 @@ namespace LootTracker
                         var parsed = JObject.Parse(json);
                         exchangeOk++;
                         exchangeRows += (parsed["lines"] as JArray)?.Count ?? 0;
-                        ReadRates(parsed, out var localRate, out var localDivToEx);
+                        ReadRates(parsed, out var localRate, out var localDivToEx, out var localChaosToEx);
                         if (localDivToEx > 0) divToEx = localDivToEx;
+                        if (localChaosToEx > 0) chaosToEx = localChaosToEx;
 
                         var nameById = new Dictionary<string, string>(StringComparer.Ordinal);
                         // {ninjaId → bare art-id} and {ninjaId → grade}, plus {bare art → set of grades}
@@ -369,8 +376,9 @@ namespace LootTracker
                         var parsed = JObject.Parse(json);
                         itemOk++;
                         itemRows += (parsed["lines"] as JArray)?.Count ?? 0;
-                        ReadRates(parsed, out var localRate, out var localDivToEx);
+                        ReadRates(parsed, out var localRate, out var localDivToEx, out var localChaosToEx);
                         if (localDivToEx > 0) divToEx = localDivToEx;
+                        if (localChaosToEx > 0) chaosToEx = localChaosToEx;
                         var rate = localRate > 0 ? localRate : divToEx;
 
                         if (parsed["lines"] is JArray lines)
@@ -453,6 +461,7 @@ namespace LootTracker
                     this.pricesByArt = aggregatedArt;
                     this.namesByArt = aggregatedArtNames;
                     this.DivineToExaltedRate = divToEx;
+                    this.ChaosToExaltedRate = chaosToEx;
                     this.LastSyncUtc = DateTime.UtcNow;
                     this.Status = PriceSyncStatus.Ready;
                     this.LastError = failedTypes.Count == 0
@@ -465,6 +474,7 @@ namespace LootTracker
                     League = league.Trim(),
                     LastSyncUtc = this.LastSyncUtc,
                     DivineToExaltedRate = divToEx,
+                    ChaosToExaltedRate = chaosToEx,
                     Prices = aggregated,
                     ArtPrices = aggregatedArt,
                     ArtNames = aggregatedArtNames,
@@ -538,6 +548,8 @@ namespace LootTracker
         {
             public DateTime LastSyncUtc { get; set; }
             public double DivineToExaltedRate { get; set; }
+            // Missing in a cache written before the Chaos display unit → 0 (unknown).
+            public double ChaosToExaltedRate { get; set; }
             // League this snapshot was fetched for (poe.ninja API `name`). Empty in files written by
             // a pre-2026-09 build → treated as "unknown league" and rejected on load.
             public string League { get; set; } = string.Empty;

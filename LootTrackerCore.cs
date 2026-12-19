@@ -376,8 +376,8 @@ namespace LootTracker
                     "A brief toast (item name + value) above the map strip when you pick an item up.\n" +
                     "Up to 3 at once; same-item pickups merge. Only while actively on a map."));
                 ImGui.BeginDisabled(!this.Settings.ShowPickupToasts);
-                ImGui.SliderFloat(this.L("lt.notify_min", "Min value to notify (ex)"), ref this.Settings.NotifyMinEx, 20f, 200f, "%.0f");
-                ImGui.TextDisabled(this.L("lt.notify_min_hint", "Only pickups worth at least this many Exalted toast. Unpriced items never toast."));
+                ImGui.SliderFloat(this.L("lt.notify_min", "Min value to notify (chaos)"), ref this.Settings.NotifyMinChaos, 0.5f, 200f, "%.1f", ImGuiSliderFlags.Logarithmic);
+                ImGui.TextDisabled(this.L("lt.notify_min_hint", "Only pickups worth at least this many Chaos toast. Unpriced items never toast."));
                 ImGui.SliderFloat(this.L("lt.toast_duration", "Toast duration (s)"), ref this.Settings.NotifyDurationSec, 1f, 6f, "%.1f");
                 ImGui.EndDisabled();
 
@@ -385,8 +385,8 @@ namespace LootTracker
                 ImGui.SeparatorText(this.L("lt.display", "Display"));
                 ImGui.Checkbox(this.L("lt.divine_only", "Show prices only in Divine"), ref this.Settings.ShowPricesInDivineOnly);
                 ImGui.TextDisabled(this.L("lt.divine_only_hint",
-                    "Hide the Exalted figures everywhere on the overlay and show Divine instead\n" +
-                    "(including fractions, e.g. 0.5 div). Falls back to Exalted until the rate is known."));
+                    "Hide the Chaos figures everywhere on the overlay and show Divine instead\n" +
+                    "(including fractions, e.g. 0.5 div). Falls back to Chaos until the rate is known."));
             }
 
             ImGui.Spacing();
@@ -440,7 +440,15 @@ namespace LootTracker
             }
             ImGui.Text(this.LF("lt.items_cached", "Items cached: {0}", this.priceCache.PriceCount));
             if (this.priceCache.DivineToExaltedRate > 0)
-                ImGui.Text(this.LF("lt.divine_rate", "1 Divine = {0:F2} Exalted", this.priceCache.DivineToExaltedRate));
+            {
+                var chaosPerDiv = this.priceCache.ChaosToExaltedRate > 0
+                    ? this.priceCache.DivineToExaltedRate / this.priceCache.ChaosToExaltedRate
+                    : 0;
+                if (chaosPerDiv > 0)
+                    ImGui.Text(this.LF("lt.divine_rate_chaos", "1 Divine = {0:F2} Chaos = {1:F2} Exalted", chaosPerDiv, this.priceCache.DivineToExaltedRate));
+                else
+                    ImGui.Text(this.LF("lt.divine_rate", "1 Divine = {0:F2} Exalted", this.priceCache.DivineToExaltedRate));
+            }
 
             ImGui.BeginDisabled(status == PriceSyncStatus.Syncing);
             if (ImGui.Button(this.L("lt.refresh_now", "Refresh now")))

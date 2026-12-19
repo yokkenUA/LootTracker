@@ -32,6 +32,7 @@ namespace LootTracker
         public DateTime StartUtc;
         public DateTime EndUtc;
         public double DivineRate;            // Divine→Exalted rate at save time (0 = unknown)
+        public double ChaosRate;             // Exalted per 1 Chaos at save time (0 = unknown → shown in Exalted)
         public List<SessionMap> Maps = new();
 
         // On-disk path, filled on load so the row can be deleted. Not serialized.
@@ -194,6 +195,7 @@ namespace LootTracker
                 StartUtc = startUtc,
                 EndUtc = endUtc,
                 DivineRate = this.priceCache.DivineToExaltedRate,
+                ChaosRate = this.priceCache.ChaosToExaltedRate,
             };
 
             foreach (var r in this.completed)
@@ -427,7 +429,9 @@ namespace LootTracker
                 ImGui.Text(this.LF("lt.duration", "Duration: {0}", FormatDuration(rec.EndUtc - rec.StartUtc)));
                 ImGui.Text(this.LF("lt.maps_completed", "Maps completed: {0}", maps));
                 ImGui.Text(this.LF("lt.avg_time_map", "AVG time in map: {0}", FormatDuration(avgTime)));
-                ImGui.Text(divHist ? this.LF("lt.avg_profit_div", "AVG profit: {0:0.##} Div", rec.ToDivine(avgEx)) : this.LF("lt.avg_profit_ex", "AVG profit: {0:0} Ex", avgEx));
+                ImGui.Text(divHist ? this.LF("lt.avg_profit_div", "AVG profit: {0:0.##} Div", rec.ToDivine(avgEx))
+                    : rec.ChaosRate > 0 ? this.LF("lt.avg_profit_chaos", "AVG Profit: {0}", FormatPrimary(avgEx, rec.ChaosRate, "0", false, true))
+                    : this.LF("lt.avg_profit_ex", "AVG profit: {0:0} Ex", avgEx));
                 ImGui.Text(this.LF("lt.total_divine", "Total: {0} Divine", totalDiv));
                 ImGui.Text(this.LF("lt.per_hour", "Per hour: {0} Divine / hour", hourDiv));
                 ImGui.Separator();
@@ -452,7 +456,7 @@ namespace LootTracker
                         ImGui.TableNextColumn();
                         ImGui.TextColored(m.ProfitEx >= 0 ? GreenCol : RedCol, divHist
                             ? $"{rec.ToDivine(m.ProfitEx):+0.##;-0.##;0} div"
-                            : $"{m.ProfitEx:+0.0;-0.0;0} ex");
+                            : FormatPrimary(m.ProfitEx, rec.ChaosRate, "0.0", true, true));
                         ImGui.TableNextColumn();
                         if (ImGui.SmallButton($"{this.L("lt.loot", "Loot")}##m{i}"))
                         {
@@ -480,15 +484,18 @@ namespace LootTracker
         {
             SessionMap? m;
             double rate;
+            double chaosRate;
             if (this.lootRun != null)
             {
                 m = this.BuildSessionMap(this.lootRun);
                 rate = this.priceCache.DivineToExaltedRate; // live run → current rate
+                chaosRate = this.priceCache.ChaosToExaltedRate;
             }
             else
             {
                 m = this.lootMap;
                 rate = this.detailSession?.DivineRate ?? 0; // history → that session's saved rate
+                chaosRate = this.detailSession?.ChaosRate ?? 0;
             }
 
             if (m == null)
@@ -504,7 +511,7 @@ namespace LootTracker
             {
                 ImGui.TextColored(m.ProfitEx >= 0 ? GreenCol : RedCol, divHist
                     ? $"{m.ProfitEx / rate:+0.##;-0.##;0} div"
-                    : $"{m.ProfitEx:+0.0;-0.0;0} ex");
+                    : FormatPrimary(m.ProfitEx, chaosRate, "0.0", true, true));
                 ImGui.SameLine();
                 ImGui.TextDisabled($"· {FormatDuration(TimeSpan.FromSeconds(m.ActiveSeconds))}");
                 ImGui.Separator();
@@ -527,7 +534,7 @@ namespace LootTracker
                         ImGui.TableNextColumn();
                         ImGui.TextUnformatted(!line.Priced ? "—"
                             : divHist ? $"{line.Ex / rate:+0.##;-0.##;0} div"
-                            : $"{line.Ex:+0.0;-0.0;0} ex");
+                            : FormatPrimary(line.Ex, chaosRate, "0.0", true, true));
                     }
 
                     ImGui.EndTable();
@@ -578,7 +585,7 @@ namespace LootTracker
                     double ex = this.ValueOf(r.Gained, out _, out _);
                     ImGui.TextColored(ex >= 0 ? GreenCol : RedCol, div
                         ? $"{ex / rate:+0.##;-0.##;0} div"
-                        : $"{ex:+0.0;-0.0;0} ex");
+                        : this.FormatPrimary(ex, "0.0", true, true));
                     ImGui.TableNextColumn();
                     if (ImGui.SmallButton($"{this.L("lt.loot", "Loot")}##a{i}"))
                     {

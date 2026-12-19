@@ -9,7 +9,7 @@ namespace LootTracker
     // A short stack of fading notifications shown just above the map strip when an item is picked up
     // on a map. Pickups are detected in UpdateLiveInventory (LootTrackerCore.cs) by diffing each ~2 Hz
     // inventory snapshot against the previous one — a positive per-item delta is a fresh pickup. Only
-    // priced pickups worth ≥ Settings.NotifyMinEx toast (keeps junk from spamming). At most 3 are
+    // priced pickups worth ≥ Settings.NotifyMinChaos toast (keeps junk from spamming). At most 3 are
     // visible at once; extras queue and promote as visible ones expire. Same-item pickups within the
     // window merge into one toast (count += , timer resets) rather than stacking duplicate lines.
     public sealed partial class LootTrackerCore
@@ -61,7 +61,9 @@ namespace LootTracker
                 }
 
                 double total = unit * gained;
-                if (total < this.Settings.NotifyMinEx)
+                // Threshold in Chaos once the rate is known; the legacy Exalted field before that.
+                var chaosRate = this.priceCache.ChaosToExaltedRate;
+                if (chaosRate > 0 ? total / chaosRate < this.Settings.NotifyMinChaos : total < this.Settings.NotifyMinEx)
                 {
                     continue;
                 }
@@ -182,7 +184,7 @@ namespace LootTracker
                 float a = ToastAlpha(t, now, life);
 
                 // [coin] Name xN  — coin matches the value's currency (Divine in divine-only mode).
-                if (this.DrawInlineIconAlpha(divineOnly ? "Divine" : "Exalt", a))
+                if (this.DrawInlineIconAlpha(divineOnly ? "Divine" : this.PrimaryIcon, a))
                 {
                     ImGui.SameLine(0f, 5f);
                 }
@@ -199,8 +201,8 @@ namespace LootTracker
                 }
                 else
                 {
-                    // +V ex (+D div)
-                    ImGui.TextColored(new Vector4(GreenCol.X, GreenCol.Y, GreenCol.Z, a), $"+{t.TotalEx:0.#} ex");
+                    // +V c (+D div)  (ex while the Chaos rate is unknown)
+                    ImGui.TextColored(new Vector4(GreenCol.X, GreenCol.Y, GreenCol.Z, a), "+" + this.FormatPrimary(t.TotalEx, "0.#", false, true));
                     if (rate > 0 && t.TotalEx >= rate * 0.05)
                     {
                         ImGui.SameLine(0f, 6f);

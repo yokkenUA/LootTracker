@@ -21,14 +21,43 @@ namespace LootTracker
         }
 
         // True when overlay values should be shown in Divine only: the user opted in AND a live
-        // Divine→Exalted rate exists to convert by. While the rate is unknown we keep Exalted so the
+        // Divine→Exalted rate exists to convert by. While the rate is unknown we keep the primary unit so the
         // numbers never blank out.
         private bool DivineOnly =>
             this.Settings.ShowPricesInDivineOnly && this.priceCache.DivineToExaltedRate > 0;
 
+        // Chaos is the primary display unit (values are stored in Exalted). Active whenever the live
+        // Chaos rate is known and Divine-only is not winning; otherwise the old Exalted display is used.
+        private bool ChaosActive => !this.DivineOnly && this.priceCache.ChaosToExaltedRate > 0;
+
+        // Icon key of the primary display unit.
+        private string PrimaryIcon => this.ChaosActive ? "Chaos" : "Exalt";
+
+        // Formats an Exalted value in the live primary unit (live rate, or Exalted while Chaos is unknown).
+        private string FormatPrimary(double ex, string body, bool signed, bool suffix) =>
+            FormatPrimary(ex, this.ChaosActive ? this.priceCache.ChaosToExaltedRate : 0, body, signed, suffix);
+
+        // The one place that converts Exalted → Chaos for display. chaosRate = Exalted per 1 Chaos;
+        // 0 keeps Exalted ("ex"). `body` is the numeric pattern (e.g. "0", "0.0", "0.#"); Chaos values
+        // under 10 always show one decimal.
+        private static string FormatPrimary(double ex, double chaosRate, string body, bool signed, bool suffix)
+        {
+            double v = ex;
+            string unit = " ex";
+            if (chaosRate > 0)
+            {
+                v = ex / chaosRate;
+                unit = " c";
+                if (Math.Abs(v) < 10) body = "0.0";
+            }
+
+            string fmt = signed ? $"+{body};-{body};0" : body;
+            return v.ToString(fmt, System.Globalization.CultureInfo.CurrentCulture) + (suffix ? unit : string.Empty);
+        }
+
         // ── Map strip ────────────────────────────────────────────────────
         // A slim, click-through line pinned to the bottom of the game window (right side by default),
-        // shown while on a map so it doesn't block the run: "<map> · <timer> · <+X ex>". Sits just
+        // shown while on a map so it doesn't block the run: "<map> · <timer> · <+X chaos>". Sits just
         // above the experience bar via a manual offset (BarBottomOffset) — GameHelper doesn't expose
         // the XP element's scaled screen rect to plugins, so we anchor to the viewport bottom edge.
         private void DrawMapBar()
@@ -91,11 +120,11 @@ namespace LootTracker
             }
             else
             {
-                // +X [exalt]
+                // +X [chaos]  (exalt while the Chaos rate is unknown)
                 ImGui.SameLine(0f, gap);
-                ImGui.TextColored(col, $"{ex:+0;-0;0}");
+                ImGui.TextColored(col, this.FormatPrimary(ex, "0", true, false));
                 ImGui.SameLine(0f, pad);
-                this.DrawInlineIcon("Exalt");
+                this.DrawInlineIcon(this.PrimaryIcon);
 
                 // (+Y [divine])  — same profit converted to Divine, shown only when the rate is known
                 if (rate > 0)
@@ -208,8 +237,11 @@ namespace LootTracker
             }
             else
             {
-                if (this.DrawInlineIcon("Exalt")) ImGui.SameLine(0f, 5f);
-                ImGui.Text(this.LF("lt.avg_profit_ex", "AVG Profit: {0:0} Ex", avgProfit));
+                if (this.DrawInlineIcon(this.PrimaryIcon)) ImGui.SameLine(0f, 5f);
+                if (this.ChaosActive)
+                    ImGui.Text(this.LF("lt.avg_profit_chaos", "AVG Profit: {0}", this.FormatPrimary(avgProfit, "0", false, true)));
+                else
+                    ImGui.Text(this.LF("lt.avg_profit_ex", "AVG Profit: {0:0} Ex", avgProfit));
             }
 
             ImGui.EndGroup();
@@ -260,7 +292,7 @@ namespace LootTracker
                     double ex = this.ValueOf(r.Gained, out _, out _);
                     ImGui.TextColored(ex >= 0 ? GreenCol : RedCol, this.DivineOnly
                         ? $"{ex / rate:+0.##;-0.##;0} div"
-                        : $"{ex:+0.0;-0.0;0} ex");
+                        : this.FormatPrimary(ex, "0.0", true, true));
                 }
 
                 ImGui.EndTable();
