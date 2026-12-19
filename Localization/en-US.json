@@ -1,4 +1,5 @@
 {
+  "plugin.description": "Tracks loot, kills and session value with poe.ninja prices.",
   "lt.settings": "Settings",
   "lt.compact_bar": "Compact bar (hideout)",
   "lt.compact_height": "Compact bar height (px)",
