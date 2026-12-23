@@ -67,6 +67,16 @@ namespace LootTracker
             !string.IsNullOrEmpty(metaPath) &&
             metaPath.IndexOf(VerisiumSuffix, StringComparison.OrdinalIgnoreCase) >= 0;
 
+        // What the cache file was fetched WITH: the category lists plus a key-format revision. A cache
+        // written by a build with a different signature is still loaded (old prices beat none) but
+        // reported stale, so a fresh fetch starts at once instead of after the TTL. Without this, a
+        // plugin update that adds categories showed none of their prices for up to CacheTtlMinutes
+        // (a Bloodvial picked up right after the 1.0.3 update stayed unpriced). Bump KeyFormat when
+        // the keys themselves change shape.
+        private const int KeyFormat = 2; // 2 = Verisium-base uniques under art+"Verisium"
+        private static readonly string CacheSignature =
+            $"{KeyFormat}|{string.Join(",", ExchangeTypes)}|{string.Join(",", ItemTypes)}";
+
         private static bool IsVerisiumBaseType(string? baseType) =>
             !string.IsNullOrEmpty(baseType) &&
             (baseType!.StartsWith("Runemastered ", StringComparison.Ordinal) ||
@@ -205,6 +215,11 @@ namespace LootTracker
                     this.ChaosToExaltedRate = dto.ChaosToExaltedRate;
                     this.LastSyncUtc = dto.LastSyncUtc;
                     this.Status = PriceSyncStatus.Ready;
+                }
+
+                if (!string.Equals(dto.Signature ?? string.Empty, CacheSignature, StringComparison.Ordinal))
+                {
+                    return false;
                 }
 
                 var age = DateTime.UtcNow - this.LastSyncUtc;
@@ -510,6 +525,7 @@ namespace LootTracker
                 var dto = new PriceCacheDto
                 {
                     League = league.Trim(),
+                    Signature = CacheSignature,
                     LastSyncUtc = this.LastSyncUtc,
                     DivineToExaltedRate = divToEx,
                     ChaosToExaltedRate = chaosToEx,
@@ -584,6 +600,8 @@ namespace LootTracker
 
         private sealed class PriceCacheDto
         {
+            // CacheSignature of the build that wrote the file; missing in older files → refetch.
+            public string? Signature { get; set; }
             public DateTime LastSyncUtc { get; set; }
             public double DivineToExaltedRate { get; set; }
             // Missing in a cache written before the Chaos display unit → 0 (unknown).
