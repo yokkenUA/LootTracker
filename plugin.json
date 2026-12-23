@@ -1,6 +1,6 @@
 {
   "name": "LootTracker",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Tracks loot, kills and session value with poe.ninja prices.",
   "repository": "https://github.com/yokkenUA/LootTracker",
   "gameHelper": {

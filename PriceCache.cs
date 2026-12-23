@@ -35,20 +35,42 @@ namespace LootTracker
         //   lineage-support-gems→LineageSupportGems  essences→Essences  soul-cores→SoulCores
         //   idols→Idols  runes→Runes  omens→Ritual  expedition→Expedition
         //   liquid-emotions→Delirium  breach-catalyst→Breach  verisium→Verisium
+        //   forgemarks-and-bloodmarks→Forgemarks (Conquerors reforge mats + Bloodvials, one type)
         private static readonly string[] ExchangeTypes =
         {
             "Currency", "Fragments", "Abyss", "UncutGems", "LineageSupportGems", "Essences",
             "SoulCores", "Idols", "Runes", "Ritual", "Expedition", "Delirium", "Breach", "Verisium",
+            "Forgemarks",
         };
 
         // stash/current/item/overview — individually-listed gear (uniques, tablets). lines[] carry
         // name/baseType/icon/primaryValue inline (no items[] join). Route slug → API type:
         //   unique-jewels→UniqueJewels  unique-charms→UniqueCharms  unique-tablets→UniqueTablets
-        //   precursor-tablets→PrecursorTablets
+        //   precursor-tablets→PrecursorTablets  unique-weapons→UniqueWeapons
+        //   unique-armours→UniqueArmours  unique-accessories→UniqueAccessories
+        //   unique-flasks→UniqueFlasks  unique-relics→UniqueSanctumRelics (slug ≠ type!)
         private static readonly string[] ItemTypes =
         {
             "UniqueJewels", "UniqueCharms", "UniqueTablets", "PrecursorTablets",
+            "UniqueWeapons", "UniqueArmours", "UniqueAccessories", "UniqueFlasks", "UniqueSanctumRelics",
         };
+
+        // Suffix appended to a unique's art key when poe.ninja lists it on a Verisium base
+        // ("Runemastered …" / "Runeforged …"). Those share the plain unique's icon but trade at a very
+        // different price (Starkonja's Head: plain 0.01 div vs Runemastered 10.4 div), so one art key
+        // with MAX would value every plain drop at the Verisium ceiling. The game gives Verisium bases
+        // their own BaseItemType whose metapath contains "Verisium" (…/FourHelmetDex8VerisiumUnique1),
+        // which is how the overlay picks the matching key (see IsVerisiumPath).
+        public const string VerisiumSuffix = "Verisium";
+
+        public static bool IsVerisiumPath(string metaPath) =>
+            !string.IsNullOrEmpty(metaPath) &&
+            metaPath.IndexOf(VerisiumSuffix, StringComparison.OrdinalIgnoreCase) >= 0;
+
+        private static bool IsVerisiumBaseType(string? baseType) =>
+            !string.IsNullOrEmpty(baseType) &&
+            (baseType!.StartsWith("Runemastered ", StringComparison.Ordinal) ||
+             baseType.StartsWith("Runeforged ", StringComparison.Ordinal));
 
         private static readonly HttpClient http = CreateHttpClient();
 
@@ -391,6 +413,23 @@ namespace LootTracker
                                 var price = primary * rate;
                                 // "Normal" / "Magic" / "Rare" for tablets; a roll-variant name for uniques.
                                 var variant = ln["variant"]?.Value<string>();
+                                var verisium = IsVerisiumBaseType(ln["baseType"]?.Value<string>());
+
+                                var art = ExtractArtId(ln["icon"]?.Value<string>());
+
+                                // Verisium-base rows get their own art key and nothing else: neither the
+                                // English-name key nor the bare art key may take their (much higher) price.
+                                if (verisium)
+                                {
+                                    if (string.IsNullOrEmpty(art)) continue;
+                                    var xk = Normalize(art + VerisiumSuffix);
+                                    if (xk.Length > 0 && (!aggregatedArt.TryGetValue(xk, out var px) || price > px))
+                                    {
+                                        aggregatedArt[xk] = price;
+                                        aggregatedArtNames[xk] = name!;
+                                    }
+                                    continue;
+                                }
 
                                 // Name/art MAX across every variant — the stable fallback used for
                                 // uniques (whose icon is already item-specific) and when the read item's
@@ -399,7 +438,6 @@ namespace LootTracker
                                 if (nk.Length > 0 && (!aggregated.TryGetValue(nk, out var pn) || price > pn))
                                     aggregated[nk] = price;
 
-                                var art = ExtractArtId(ln["icon"]?.Value<string>());
                                 if (!string.IsNullOrEmpty(art))
                                 {
                                     var ak = Normalize(art);

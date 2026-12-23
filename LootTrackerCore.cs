@@ -215,8 +215,17 @@ namespace LootTracker
             // unique stays unpriced instead.
             if (rarity == 3 && renderArt.Length > 0)
             {
-                bool up = this.priceCache.TryGetPriceByArtId(renderArt, out unit) && unit > 0;
-                label = this.priceCache.TryGetNameByArtId(renderArt, out var unm) && unm.Length > 0 ? unm : renderArt;
+                // A Runemastered/Runeforged (Verisium-base) unique has its own price under art+"Verisium";
+                // fall back to the plain unique's price only if ninja doesn't list the Verisium one.
+                var uArt = renderArt;
+                if (PriceCache.IsVerisiumPath(path) &&
+                    this.priceCache.TryGetPriceByArtId(renderArt + PriceCache.VerisiumSuffix, out var vp) && vp > 0)
+                {
+                    uArt = renderArt + PriceCache.VerisiumSuffix;
+                }
+
+                bool up = this.priceCache.TryGetPriceByArtId(uArt, out unit) && unit > 0;
+                label = this.priceCache.TryGetNameByArtId(uArt, out var unm) && unm.Length > 0 ? unm : renderArt;
                 if (!up) unit = 0;
                 return up;
             }
