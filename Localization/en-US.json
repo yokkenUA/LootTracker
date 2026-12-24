@@ -88,5 +88,21 @@
   "lt.avg_time": "AVG Time: {0}",
   "lt.total": "Total",
   "lt.per_hour_short": "{0} / hour",
-  "lt.session_timer": "Session: {0}"
+  "lt.session_timer": "Session: {0}",
+  "lt.stash_show": "Show stash tab tracker",
+  "lt.stash_track": "Track this tab",
+  "lt.stash_this_tab": "this tab: {0} · {1} div / h",
+  "lt.stash_all_tabs": "all tabs: {0} · {1} div / h",
+  "lt.stash_stale": "{0} part(s) not opened in this zone — last known value",
+  "lt.stash_late": "{0} sub-stashes first seen late (earlier deposits not counted)",
+  "lt.stash_missing": "{0}: not found in this stash",
+  "lt.stash_untrack": "Untrack",
+  "lt.stash_hint": "Only the currency tab and normal / quad tabs can be tracked. Ticking or unticking starts a new session.",
+  "lt.poe_ninja": "poe.ninja",
+  "lt.tab_personal": "Personal",
+  "lt.tab_stash": "Stash",
+  "lt.col_tab": "Tab",
+  "lt.col_stash_div": "Stash div",
+  "lt.no_stash": "No stash tabs tracked. Tick \"Track this tab\" in the stash.",
+  "lt.no_stash_hist": "No stash tabs were tracked in this session."
 }

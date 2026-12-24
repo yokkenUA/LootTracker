@@ -1,6 +1,7 @@
 namespace LootTracker
 {
     using System;
+    using System.Collections.Generic;
     using GameHelper.Plugin;
 
     public sealed class LootTrackerSettings : IPSettings
@@ -76,5 +77,13 @@ namespace LootTracker
         // toasts) and show the Divine equivalent instead, including fractions (e.g. 0.5 div). Falls back
         // to the primary unit (Chaos, or Exalted while the Chaos rate is unknown) while the Divine rate is unknown.
         public bool ShowPricesInDivineOnly = false;
+
+        // ── Stash tab profit ──
+        // Show the "Track this tab" / profit block in the bottom-right corner of the open stash.
+        public bool ShowStashTracker = true;
+
+        // TabKeys ("P:<index>:<name>") of the private stash tabs whose net value is tracked. Empty default:
+        // the plain DeserializeObject load appends to it, which cannot double an empty list.
+        public List<string> TrackedStashTabs = new();
     }
 }

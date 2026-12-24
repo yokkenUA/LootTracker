@@ -275,6 +275,7 @@ namespace LootTracker
             this.LoadMetaArtMap();
             this.LoadIcons();
             this.LoadActiveState(); // resume an in-progress session that survived a close/crash
+            this.ReconcileStashWithSettings();
 
             // League list first: the price fetch below needs a league name that still exists, and the
             // settings combo should have content on the very first frame.
@@ -351,6 +352,48 @@ namespace LootTracker
 
         public override void DrawSettings()
         {
+            // poe.ninja pricing first, collapsed by default.
+            if (ImGui.CollapsingHeader(this.Loc.Title("lt.poe_ninja", "poe.ninja", "lt_poe_ninja")))
+            {
+                this.DrawPricingSection();
+            }
+
+            ImGui.Spacing();
+            if (ImGui.Button(this.L("lt.new_session", "New session")))
+            {
+                this.ResetSession();
+            }
+
+            ImGui.SameLine(0f, 20f);
+            if (ImGui.Button(this.L("lt.view_history", "View session history")))
+            {
+                this.LoadSessions();
+                this.showSessionHistory = true;
+            }
+
+            ImGui.SliderInt(this.L("lt.sessions_keep", "Sessions to keep"), ref this.Settings.MaxSessions, 1, 200);
+            ImGui.TextDisabled(this.L("lt.sessions_keep_hint", "Older sessions are deleted once this many are stored. A session is saved on \"New session\"."));
+
+            ImGui.Spacing();
+            ImGui.SeparatorText(this.L("lt.active_session", "Active session"));
+            if (ImGui.BeginTabBar("##lt_active_tabs"))
+            {
+                if (ImGui.BeginTabItem(this.Loc.Title("lt.tab_personal", "Personal", "lt_tab_personal")))
+                {
+                    this.DrawActiveSessionTable();
+                    ImGui.EndTabItem();
+                }
+
+                if (ImGui.BeginTabItem(this.Loc.Title("lt.tab_stash", "Stash", "lt_tab_stash")))
+                {
+                    this.DrawActiveStashTable();
+                    ImGui.EndTabItem();
+                }
+
+                ImGui.EndTabBar();
+            }
+
+            ImGui.Spacing();
             // Collapsed-by-default group for the HUD layout knobs (no DefaultOpen flag = starts closed).
             if (ImGui.CollapsingHeader(this.Loc.Title("lt.settings", "Settings", "lt_settings")))
             {
@@ -392,36 +435,16 @@ namespace LootTracker
 
                 ImGui.Spacing();
                 ImGui.SeparatorText(this.L("lt.display", "Display"));
+                ImGui.Checkbox(this.L("lt.stash_show", "Show stash tab tracker"), ref this.Settings.ShowStashTracker);
                 ImGui.Checkbox(this.L("lt.divine_only", "Show prices only in Divine"), ref this.Settings.ShowPricesInDivineOnly);
                 ImGui.TextDisabled(this.L("lt.divine_only_hint",
                     "Hide the Chaos figures everywhere on the overlay and show Divine instead\n" +
                     "(including fractions, e.g. 0.5 div). Falls back to Chaos until the rate is known."));
             }
+        }
 
-            ImGui.Spacing();
-            if (ImGui.Button(this.L("lt.new_session", "New session")))
-            {
-                this.ResetSession();
-            }
-
-            ImGui.SameLine(0f, 20f);
-            if (ImGui.Button(this.L("lt.view_history", "View session history")))
-            {
-                this.LoadSessions();
-                this.showSessionHistory = true;
-            }
-
-            ImGui.SliderInt(this.L("lt.sessions_keep", "Sessions to keep"), ref this.Settings.MaxSessions, 1, 200);
-            ImGui.TextDisabled(this.L("lt.sessions_keep_hint", "Older sessions are deleted once this many are stored. A session is saved on \"New session\"."));
-
-            ImGui.Spacing();
-            ImGui.SeparatorText(this.L("lt.active_session", "Active session"));
-            this.DrawActiveSessionTable();
-
-            ImGui.Spacing();
-            ImGui.Separator();
-
-            ImGui.SeparatorText(this.L("lt.pricing", "Pricing"));
+        private void DrawPricingSection()
+        {
             this.DrawLeaguePicker();
             ImGui.SliderInt(this.L("lt.refresh_interval", "Refresh interval (min)"), ref this.Settings.CacheTtlMinutes, 5, 60);
 
@@ -605,6 +628,11 @@ namespace LootTracker
             this.UpdateLiveInventory();
             this.MaybeAutoSaveSession();
 
+            // Stash tab tracking + its block: independent of the XP-bar gate below (that gate fails while
+            // a panel such as the stash is open).
+            this.StashTick();
+            this.DrawStashBlock();
+
             // HUD bars hide when the game window isn't focused (alt-tabbed), and whenever the experience
             // bar can't be resolved. The game hides the experience bar whenever a large panel covers the
             // screen (Atlas / world-travel map, inventory, passive tree), so a failed FP resolve is
@@ -653,6 +681,7 @@ namespace LootTracker
             this.ResetKillTally();
             this.ClearPickupToasts();
             this.DeleteActiveState(); // archived to history above; the autosave mirror is now obsolete
+            this.ResetStashSession();
         }
 
         // Re-fetch prices once the cache ages past the TTL (checked at most once a minute).
@@ -756,7 +785,7 @@ namespace LootTracker
             }
 
             this.nextAutoSaveUtc = now.AddSeconds(20);
-            if (this.completed.Count > 0)
+            if (this.completed.Count > 0 || this.StashHasData())
             {
                 this.SaveActiveState();
             }

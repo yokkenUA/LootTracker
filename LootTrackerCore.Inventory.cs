@@ -471,16 +471,11 @@ namespace LootTracker
             return i >= 0 && i < path.Length - 1 ? path[(i + 1)..] : path;
         }
 
-        // ── Inventory raw read (self-contained; offsets documented in LootTrackerCore.cs) ──
-        // Resolves MainInventory1 and returns the metadata path + stack count of every distinct item.
-        private bool TryReadMainInventory(out IntPtr inventoryAddr, out int boxesX, out int boxesY,
-            out List<(string Path, int Count)> items)
+        // The whole playerData inventory vector as (InventoryId, InventoryStruct ptr); the ptr is zero when
+        // that entry's pointer is unreadable. False when the chain or the vector is unreadable.
+        private bool TryReadInventoryList(out List<(int Id, IntPtr Ptr)> list)
         {
-            inventoryAddr = IntPtr.Zero;
-            boxesX = 0;
-            boxesY = 0;
-            items = new List<(string, int)>();
-
+            list = new List<(int, IntPtr)>();
             if (!this.EnsureProcess())
             {
                 return false;
@@ -519,10 +514,33 @@ namespace LootTracker
             for (long i = 0; i < count; i++)
             {
                 IntPtr entry = invFirst + (int)(i * InventoryArrayStride);
-                int id = this.ReadInt(entry + InventoryArrayIdOffset);
+                list.Add((this.ReadInt(entry + InventoryArrayIdOffset), this.ReadPtr(entry + InventoryArrayPtr0Offset)));
+            }
+
+            return true;
+        }
+
+        // ── Inventory raw read (self-contained; offsets documented in LootTrackerCore.cs) ──
+        // Resolves MainInventory1 and returns the metadata path + stack count of every distinct item.
+        private bool TryReadMainInventory(out IntPtr inventoryAddr, out int boxesX, out int boxesY,
+            out List<(string Path, int Count)> items)
+        {
+            inventoryAddr = IntPtr.Zero;
+            boxesX = 0;
+            boxesY = 0;
+            items = new List<(string, int)>();
+
+            // Shared walk of ServerData -> playerData -> inventory vector (also used by the stash reader).
+            if (!this.TryReadInventoryList(out var invList))
+            {
+                return false;
+            }
+
+            foreach (var (id, ptr) in invList)
+            {
                 if (id == MainInventory1Id)
                 {
-                    inventoryAddr = this.ReadPtr(entry + InventoryArrayPtr0Offset);
+                    inventoryAddr = ptr;
                     break;
                 }
             }
@@ -587,7 +605,14 @@ namespace LootTracker
         // the item lacks the Mods component, true for stackable currency), renderArt "" (read only for
         // uniques, where the shared base metapath can't tell one unique from another — see RenderItemArtOffset).
         private void ReadItemFacts(IntPtr entity, IntPtr detailsPtr, out int stack, out int rarity, out string renderArt)
+            => this.ReadItemFacts(entity, detailsPtr, out stack, out rarity, out renderArt, out _);
+
+        // Same read; also returns the Stack component address (zero when the item has none) so callers
+        // can re-read just the count later.
+        private void ReadItemFacts(IntPtr entity, IntPtr detailsPtr, out int stack, out int rarity, out string renderArt,
+            out IntPtr stackComponent)
         {
+            stackComponent = IntPtr.Zero;
             stack = 1;
             rarity = 0;
             renderArt = string.Empty;
@@ -651,6 +676,7 @@ namespace LootTracker
             if (stackIndex >= 0 && stackIndex < compCount)
             {
                 IntPtr c = this.ReadPtr(compFirst + (int)(stackIndex * 8));
+                stackComponent = c;
                 if (c != IntPtr.Zero)
                 {
                     int n = this.ReadInt(c + StackCountOffset);
@@ -802,6 +828,9 @@ namespace LootTracker
         // ── P/Invoke ─────────────────────────────────────────────────────
         private const uint PROCESS_VM_READ = 0x0010;
         private const uint PROCESS_QUERY_INFORMATION = 0x0400;
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);

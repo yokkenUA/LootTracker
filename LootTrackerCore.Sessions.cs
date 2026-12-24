@@ -35,6 +35,10 @@ namespace LootTracker
         public double ChaosRate;             // Exalted per 1 Chaos at save time (0 = unknown → shown in Exalted)
         public List<SessionMap> Maps = new();
 
+        // Tracked stash tabs at archive time: one entry per tab (Name = tab name, ActiveSeconds = stash
+        // session length, Loot = net diff vs the baseline). Empty for sessions without stash tracking.
+        public List<SessionMap> StashTabs = new();
+
         // On-disk path, filled on load so the row can be deleted. Not serialized.
         [JsonIgnore]
         public string FilePath = string.Empty;
@@ -59,6 +63,20 @@ namespace LootTracker
             return h > 0 ? this.TotalEx() / h : 0;
         }
 
+        public double StashTotalEx()
+        {
+            double s = 0;
+            foreach (var t in this.StashTabs) s += t.ProfitEx;
+            return s;
+        }
+
+        // Stash rate uses wall time of the stash session (all tabs share it).
+        public double StashPerHourEx()
+        {
+            double sec = this.StashTabs.Count > 0 ? this.StashTabs[0].ActiveSeconds : 0;
+            return sec > 0 ? this.StashTotalEx() / (sec / 3600.0) : 0;
+        }
+
         public double ToDivine(double ex) => this.DivineRate > 0 ? ex / this.DivineRate : 0;
     }
 
@@ -69,6 +87,7 @@ namespace LootTracker
     {
         public DateTime StartUtc;
         public List<MapRun> Completed = new();
+        public StashSessionState? Stash { get; set; }
     }
 
     public sealed partial class LootTrackerCore
@@ -85,13 +104,13 @@ namespace LootTracker
         {
             try
             {
-                if (this.completed.Count == 0)
+                if (this.completed.Count == 0 && !this.StashHasData())
                 {
                     this.DeleteActiveState();
                     return;
                 }
 
-                var state = new ActiveSessionState { StartUtc = this.sessionStartUtc };
+                var state = new ActiveSessionState { StartUtc = this.sessionStartUtc, Stash = this.stash };
                 foreach (var r in this.completed)
                 {
                     bool isActive = ReferenceEquals(r, this.current) && this.runStartUtc != null;
@@ -128,14 +147,35 @@ namespace LootTracker
                 }
 
                 var state = JsonConvert.DeserializeObject<ActiveSessionState>(File.ReadAllText(this.ActiveSessionPathname));
-                if (state?.Completed == null || state.Completed.Count == 0)
+                if (state == null)
+                {
+                    return;
+                }
+
+                bool hasMaps = state.Completed != null && state.Completed.Count > 0;
+                bool hasStash = state.Stash != null && state.Stash.Tabs.Count > 0;
+                if (!hasMaps && !hasStash)
+                {
+                    return;
+                }
+
+                // Stash state restores independently of the map list (StartUtc comes from the stash itself
+                // when there are no maps; sessionStartUtc stays as OnEnable set it).
+                if (hasStash)
+                {
+                    this.stash = state.Stash!;
+                    if (this.stash.StartUtc == default) this.stash.StartUtc = DateTime.UtcNow;
+                }
+
+                if (!hasMaps)
                 {
                     return;
                 }
 
                 this.completed.Clear();
-                this.completed.AddRange(state.Completed);
+                this.completed.AddRange(state.Completed!);
                 this.sessionStartUtc = state.StartUtc == default ? DateTime.UtcNow : state.StartUtc;
+                if (!hasStash) this.stash = new StashSessionState { StartUtc = this.sessionStartUtc };
                 this.current = null;
                 this.runStartUtc = null;
                 this.baseline = null;
@@ -170,6 +210,7 @@ namespace LootTracker
         private SessionRecord? detailSession;
         private SessionMap? lootMap;        // history loot view (priced snapshot at archive time)
         private MapRun? lootRun;            // active-session loot view (re-priced live each frame)
+        private string? stashLootKey;       // active stash-tab loot view (TabKey; re-priced live each frame)
 
         // ── Persistence ──────────────────────────────────────────────────
         // Snapshot the session being ended (the completed runs, plus the in-progress one banked first)
@@ -177,7 +218,7 @@ namespace LootTracker
         private void SaveCurrentSession()
         {
             this.BankActiveTime(DateTime.UtcNow); // include the active run's still-running time
-            if (this.completed.Count == 0)
+            if (this.completed.Count == 0 && !this.StashHasData())
             {
                 return;
             }
@@ -203,16 +244,20 @@ namespace LootTracker
                 rec.Maps.Add(this.BuildSessionMap(r));
             }
 
+            rec.StashTabs.AddRange(this.BuildStashSessionMaps());
             return rec;
         }
 
         // Price one run's net gains at the CURRENT rates into a SessionMap (loot lines sorted by value).
         // Shared by session archiving and the live "Active session" loot view in settings.
-        private SessionMap BuildSessionMap(MapRun r)
+        private SessionMap BuildSessionMap(MapRun r) => this.BuildPricedMap(r.Name, r.ActiveTime.TotalSeconds, r.Gained);
+
+        // Price a net-delta dictionary into a SessionMap (loot lines sorted by |value|). Maps and stash tabs.
+        private SessionMap BuildPricedMap(string name, double seconds, Dictionary<string, long> gained)
         {
-            var m = new SessionMap { Name = r.Name, ActiveSeconds = r.ActiveTime.TotalSeconds };
+            var m = new SessionMap { Name = name, ActiveSeconds = seconds };
             double profit = 0;
-            foreach (var kv in r.Gained)
+            foreach (var kv in gained)
             {
                 if (kv.Value == 0) continue;
                 bool priced = this.TryPriceItem(kv.Key, out var unit, out var label);
@@ -341,7 +386,7 @@ namespace LootTracker
                 ImGui.SameLine();
                 ImGui.TextDisabled(this.LF("lt.sessions_summary", "{0} saved · keeping last {1}", this.sessionCache?.Count ?? 0, this.Settings.MaxSessions));
 
-                if (ImGui.BeginTable("sessions_tbl", 6,
+                if (ImGui.BeginTable("sessions_tbl", 7,
                         ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY))
                 {
                     ImGui.TableSetupColumn(this.L("lt.col_date", "Date"));
@@ -349,6 +394,7 @@ namespace LootTracker
                     ImGui.TableSetupColumn(this.L("lt.col_maps", "Maps"), ImGuiTableColumnFlags.WidthFixed, 50);
                     ImGui.TableSetupColumn(this.L("lt.col_total_div", "Total div"), ImGuiTableColumnFlags.WidthFixed, 80);
                     ImGui.TableSetupColumn(this.L("lt.col_div_h", "Div/h"), ImGuiTableColumnFlags.WidthFixed, 70);
+                    ImGui.TableSetupColumn(this.L("lt.col_stash_div", "Stash div"), ImGuiTableColumnFlags.WidthFixed, 80);
                     ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed, 150);
                     ImGui.TableHeadersRow();
 
@@ -371,10 +417,13 @@ namespace LootTracker
                             ImGui.TableNextColumn();
                             ImGui.TextUnformatted(rec.DivineRate > 0 ? $"{rec.ToDivine(rec.PerHourEx()):0.0}" : "—");
                             ImGui.TableNextColumn();
+                            ImGui.TextUnformatted(rec.StashTabs.Count > 0 && rec.DivineRate > 0 ? $"{rec.ToDivine(rec.StashTotalEx()):0.0}" : "—");
+                            ImGui.TableNextColumn();
                             if (ImGui.SmallButton($"{this.L("lt.details", "Details")}##s{i}"))
                             {
                                 this.detailSession = rec;
                                 this.lootMap = null;
+                                this.stashLootKey = null;
                             }
 
                             ImGui.SameLine();
@@ -426,6 +475,11 @@ namespace LootTracker
                 // live rate — a two-week-old session keeps the value it had then.
                 bool divHist = this.Settings.ShowPricesInDivineOnly && rec.DivineRate > 0;
 
+                if (ImGui.BeginTabBar("##session_detail_tabs"))
+                {
+
+                if (ImGui.BeginTabItem(this.Loc.Title("lt.tab_personal", "Personal", "lt_tab_personal")))
+                {
                 ImGui.Text(this.LF("lt.duration", "Duration: {0}", FormatDuration(rec.EndUtc - rec.StartUtc)));
                 ImGui.Text(this.LF("lt.maps_completed", "Maps completed: {0}", maps));
                 ImGui.Text(this.LF("lt.avg_time_map", "AVG time in map: {0}", FormatDuration(avgTime)));
@@ -462,10 +516,23 @@ namespace LootTracker
                         {
                             this.lootMap = m;
                             this.lootRun = null; // history view takes over from any active-session view
+                            this.stashLootKey = null;
                         }
                     }
 
                     ImGui.EndTable();
+                }
+
+                    ImGui.EndTabItem();
+                }
+
+                if (ImGui.BeginTabItem(this.Loc.Title("lt.tab_stash", "Stash", "lt_tab_stash")))
+                {
+                    this.DrawHistoryStashTab(rec, divHist);
+                    ImGui.EndTabItem();
+                }
+
+                ImGui.EndTabBar();
                 }
             }
 
@@ -485,7 +552,14 @@ namespace LootTracker
             SessionMap? m;
             double rate;
             double chaosRate;
-            if (this.lootRun != null)
+            if (this.stashLootKey != null)
+            {
+                m = this.BuildStashTabMap(this.stashLootKey);
+                rate = this.priceCache.DivineToExaltedRate; // live stash tab → current rate
+                chaosRate = this.priceCache.ChaosToExaltedRate;
+                if (m == null) this.stashLootKey = null;
+            }
+            else if (this.lootRun != null)
             {
                 m = this.BuildSessionMap(this.lootRun);
                 rate = this.priceCache.DivineToExaltedRate; // live run → current rate
@@ -546,6 +620,7 @@ namespace LootTracker
             {
                 this.lootMap = null;
                 this.lootRun = null;
+                this.stashLootKey = null;
             }
         }
 
@@ -598,8 +673,115 @@ namespace LootTracker
                 if (toOpen != null)
                 {
                     this.lootMap = null;
+                    this.stashLootKey = null;
                     this.lootRun = toOpen;
                 }
+            }
+        }
+
+        // Stash part of a saved session: total + rate, then one row per tracked tab with its loot window.
+        private void DrawHistoryStashTab(SessionRecord rec, bool divHist)
+        {
+            if (rec.StashTabs.Count == 0)
+            {
+                ImGui.TextDisabled(this.L("lt.no_stash_hist", "No stash tabs were tracked in this session."));
+                return;
+            }
+
+            double total = rec.StashTotalEx();
+            ImGui.Text(this.LF("lt.duration", "Duration: {0}", FormatDuration(TimeSpan.FromSeconds(rec.StashTabs[0].ActiveSeconds))));
+            ImGui.Text(this.LF("lt.total_divine", "Total: {0} Divine", rec.DivineRate > 0 ? $"{rec.ToDivine(total):0.0}" : "—"));
+            ImGui.Text(this.LF("lt.per_hour", "Per hour: {0} Divine / hour", rec.DivineRate > 0 ? $"{rec.ToDivine(rec.StashPerHourEx()):0.0}" : "—"));
+            ImGui.Separator();
+
+            if (ImGui.BeginTable("detail_stash_tbl", 3, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY))
+            {
+                ImGui.TableSetupColumn(this.L("lt.col_tab", "Tab"));
+                ImGui.TableSetupColumn(this.L("lt.col_profit", "Profit"), ImGuiTableColumnFlags.WidthFixed, 90);
+                ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed, 70);
+                ImGui.TableHeadersRow();
+                for (int i = 0; i < rec.StashTabs.Count; i++)
+                {
+                    var t = rec.StashTabs[i];
+                    ImGui.TableNextRow();
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted(t.Name);
+                    ImGui.TableNextColumn();
+                    ImGui.TextColored(t.ProfitEx >= 0 ? GreenCol : RedCol, divHist
+                        ? $"{rec.ToDivine(t.ProfitEx):+0.##;-0.##;0} div"
+                        : FormatPrimary(t.ProfitEx, rec.ChaosRate, "0.0", true, true));
+                    ImGui.TableNextColumn();
+                    if (ImGui.SmallButton($"{this.L("lt.loot", "Loot")}##st{i}"))
+                    {
+                        this.lootMap = t;
+                        this.lootRun = null;
+                        this.stashLootKey = null;
+                    }
+                }
+
+                ImGui.EndTable();
+            }
+        }
+
+        // Live stash part of the active session (settings → Active session → Stash).
+        private void DrawActiveStashTable()
+        {
+            var keys = this.Settings.TrackedStashTabs;
+            if (keys.Count == 0)
+            {
+                ImGui.TextDisabled(this.L("lt.no_stash", "No stash tabs tracked. Tick \"Track this tab\" in the stash."));
+                return;
+            }
+
+            var rate = this.priceCache.DivineToExaltedRate;
+            bool div = this.Settings.ShowPricesInDivineOnly && rate > 0;
+            var elapsed = DateTime.UtcNow - this.stash.StartUtc;
+            double total = 0;
+            foreach (var k in keys)
+            {
+                if (this.stash.Tabs.TryGetValue(k, out var ts)) total += this.StashTabProfitEx(ts);
+            }
+
+            ImGui.TextColored(total >= 0 ? GreenCol : RedCol, this.LF("lt.stash_all_tabs", "all tabs: {0} · {1} div / h",
+                this.StashAmountText(total), this.StashRateText(total, rate, elapsed)));
+            ImGui.SameLine();
+            ImGui.TextDisabled($"· {FormatDuration(elapsed)}");
+
+            if (ImGui.BeginTable("active_stash_tbl", 4,
+                    ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY,
+                    new System.Numerics.Vector2(0f, 200f)))
+            {
+                ImGui.TableSetupColumn(this.L("lt.col_tab", "Tab"));
+                ImGui.TableSetupColumn(this.L("lt.col_profit", "Profit"), ImGuiTableColumnFlags.WidthFixed, 90);
+                ImGui.TableSetupColumn(this.L("lt.col_div_h", "Div/h"), ImGuiTableColumnFlags.WidthFixed, 70);
+                ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed, 60);
+                ImGui.TableHeadersRow();
+                int i = 0;
+                foreach (var k in keys)
+                {
+                    i++;
+                    this.stash.Tabs.TryGetValue(k, out var ts);
+                    double ex = ts != null ? this.StashTabProfitEx(ts) : 0;
+                    var parts = k.Split(':', 3);
+                    ImGui.TableNextRow();
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted(parts.Length == 3 ? parts[2] : k);
+                    ImGui.TableNextColumn();
+                    ImGui.TextColored(ex >= 0 ? GreenCol : RedCol, div
+                        ? $"{ex / rate:+0.##;-0.##;0} div"
+                        : this.FormatPrimary(ex, "0.0", true, true));
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted(this.StashRateText(ex, rate, elapsed));
+                    ImGui.TableNextColumn();
+                    if (ts != null && ImGui.SmallButton($"{this.L("lt.loot", "Loot")}##sa{i}"))
+                    {
+                        this.lootMap = null;
+                        this.lootRun = null;
+                        this.stashLootKey = k;
+                    }
+                }
+
+                ImGui.EndTable();
             }
         }
     }
