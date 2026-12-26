@@ -106,7 +106,12 @@ namespace LootTracker
         // Scope (user 2026-12-24): only the currency tab and plain normal/quad tabs are trackable — one
         // inventory of type 0x12 (currency) or 0x4C (normal/quad). Specialised tabs (fragment, map, unique,
         // essence, runes...) have sub-stashes / affinity deposits into unloaded parts and are not supported.
-        private static readonly HashSet<int> SupportedInvTypes = new() { 0x12, 0x4C };
+        // Guild stash (layout identical to the private one): plain guild tabs = type 0x40 (12x12), inventory
+        // ids 0x80000000.. (bit 31 set). Guild currency / special tabs are not supported.
+        private static readonly HashSet<int> SupportedInvTypes = new() { 0x12, 0x4C, 0x40 };
+        private const uint GuildInventoryIdBit = 0x80000000u;
+        // Kind of the open stash, learned from the open tab's inventory id (null = not known yet / closed).
+        private bool? stashIsGuild;
         private string? supportTabKey;
         private long supportInvSig;
         private bool openTabSupported;
@@ -332,7 +337,7 @@ namespace LootTracker
         private string MakeTabKey(TabEntry e, out string name)
         {
             name = this.ReadStdWString(e.Ptr + TabEntryNameOffset);
-            return $"P:{e.Index}:{name}";
+            return $"{(this.stashIsGuild == true ? "G" : "P")}:{e.Index}:{name}";
         }
 
         // The open private stash tab (A15: a visible child of a folder wins, else the visible non-folder
@@ -714,6 +719,7 @@ namespace LootTracker
             if (!visible)
             {
                 this.stashPresentKeys = null;
+                this.stashIsGuild = null; // the next opened stash may be the other kind
                 if (!anyTracked)
                 {
                     return;
@@ -727,7 +733,8 @@ namespace LootTracker
                 this.RefreshStashInvList(now);
             }
 
-            if (visible && anyTracked && now >= this.nextStashPresentUtc)
+            // Present keys only once the stash kind is known (the G:/P: prefix depends on it).
+            if (visible && anyTracked && this.stashIsGuild.HasValue && now >= this.nextStashPresentUtc)
             {
                 this.nextStashPresentUtc = now.AddSeconds(1);
                 this.stashPresentKeys = this.CollectPresentTabKeys();
@@ -809,7 +816,8 @@ namespace LootTracker
             long sig = list.Count;
             foreach (var (id, ptr) in list)
             {
-                if (id >= FirstDynamicInventoryId && ptr != IntPtr.Zero && this.stashKnownSet.Add(ptr))
+                // Unsigned: guild stash ids have bit 31 set (negative as int).
+                if ((uint)id >= (uint)FirstDynamicInventoryId && ptr != IntPtr.Zero && this.stashKnownSet.Add(ptr))
                 {
                     sig = unchecked((sig * 1000003) + ptr.ToInt64());
                     if (!this.stashInvFirstSeen.ContainsKey(ptr)) this.stashInvFirstSeen[ptr] = now;
@@ -850,6 +858,27 @@ namespace LootTracker
             }
 
             int type = this.ReadInt(invs[0] + InvTypeOffset) & 0xFFFF;
+            uint id = 0;
+            foreach (var (iid, ptr) in this.stashInvList)
+            {
+                if (ptr == invs[0]) { id = (uint)iid; break; }
+            }
+
+            bool guild = (id & GuildInventoryIdBit) != 0;
+            if (this.stashIsGuild != guild)
+            {
+                // Kind changed (or first known): TabKeys change prefix; recompute next tick.
+                this.stashIsGuild = guild;
+                this.stashPresentKeys = null;
+            }
+
+            if (guild)
+            {
+                int count = this.ReadInt(invs[0] + 0x190);
+                this.StashLogOnce($"guild:{tab.Index}:{id:X}:{count}",
+                    $"guild tab {tab.Index} \"{tab.Name}\": inventory {id:X8} type {type:X} items {count} → {(SupportedInvTypes.Contains(type) ? "supported" : "not supported")}");
+            }
+
             return SupportedInvTypes.Contains(type);
         }
 
@@ -1043,9 +1072,14 @@ namespace LootTracker
 
         private static string StashTabDisplayName(string tabKey, StashTabState? tab)
         {
-            if (!string.IsNullOrEmpty(tab?.Name)) return tab!.Name;
+            if (!string.IsNullOrEmpty(tab?.Name))
+            {
+                return tabKey.StartsWith("G:", StringComparison.Ordinal) ? "[G] " + tab!.Name : tab!.Name;
+            }
+
             var parts = tabKey.Split(':', 3);
-            return parts.Length == 3 ? parts[2] : tabKey;
+            string n = parts.Length == 3 ? parts[2] : tabKey;
+            return tabKey.StartsWith("G:", StringComparison.Ordinal) ? "[G] " + n : n;
         }
 
         // Live priced view of one tracked tab (loot window). Null when the tab is no longer tracked.
@@ -1151,7 +1185,7 @@ namespace LootTracker
 
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip(this.L("lt.stash_hint", "Only the currency tab and normal / quad tabs can be tracked. Ticking or unticking starts a new session."));
+                ImGui.SetTooltip(this.L("lt.stash_hint", "Only the currency tab and normal / quad tabs (private stash) and normal guild tabs can be tracked. Ticking or unticking starts a new session."));
             }
 
             // Tracked keys the open stash no longer has (renamed/moved) are excluded from "all tabs" (A10).
@@ -1159,7 +1193,9 @@ namespace LootTracker
             var active = new List<StashTabState>();
             foreach (var k in trackedKeys)
             {
-                if (this.stashPresentKeys != null && !this.stashPresentKeys.Contains(k))
+                // Only tabs of the open stash's kind (G:/P:) can be missing from it.
+                bool sameKind = this.stashIsGuild.HasValue && k.StartsWith(this.stashIsGuild.Value ? "G:" : "P:", StringComparison.Ordinal);
+                if (this.stashPresentKeys != null && sameKind && !this.stashPresentKeys.Contains(k))
                 {
                     missing.Add(k);
                 }
@@ -1201,8 +1237,7 @@ namespace LootTracker
 
             for (int i = 0; i < missing.Count; i++)
             {
-                var parts = missing[i].Split(':', 3);
-                ImGui.TextDisabled(this.LF("lt.stash_missing", "{0}: not found in this stash", parts.Length == 3 ? parts[2] : missing[i]));
+                ImGui.TextDisabled(this.LF("lt.stash_missing", "{0}: not found in this stash", StashTabDisplayName(missing[i], null)));
                 ImGui.SameLine();
                 if (ImGui.SmallButton(this.Loc.Label("lt.stash_untrack", "Untrack", $"LtStashUntrack{i}")))
                 {

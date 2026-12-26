@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>Library</OutputType>
-    <Version>1.0.4</Version>
+    <Version>1.0.5</Version>
     <PluginRepository>https://github.com/yokkenUA/LootTracker</PluginRepository>
     <PluginGameHelperMin>3.0.9</PluginGameHelperMin>
     <TargetFramework>net10.0-windows</TargetFramework>

@@ -762,10 +762,9 @@ namespace LootTracker
                     i++;
                     this.stash.Tabs.TryGetValue(k, out var ts);
                     double ex = ts != null ? this.StashTabProfitEx(ts) : 0;
-                    var parts = k.Split(':', 3);
                     ImGui.TableNextRow();
                     ImGui.TableNextColumn();
-                    ImGui.TextUnformatted(parts.Length == 3 ? parts[2] : k);
+                    ImGui.TextUnformatted(StashTabDisplayName(k, ts));
                     ImGui.TableNextColumn();
                     ImGui.TextColored(ex >= 0 ? GreenCol : RedCol, div
                         ? $"{ex / rate:+0.##;-0.##;0} div"
