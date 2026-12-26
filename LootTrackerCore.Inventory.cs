@@ -499,6 +499,8 @@ namespace LootTracker
                 return false;
             }
 
+            this.lastPlayerData = playerData; // guild-stash holder validation (Stash.cs)
+
             // playerData +0x320 -> vector<InventoryArrayStruct> (stride 0x18).
             if (!this.TryReadStdVector(playerData + PlayerInventoriesVectorOffset, out var invFirst, out var invLast))
             {

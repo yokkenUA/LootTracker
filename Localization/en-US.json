@@ -97,7 +97,7 @@
   "lt.stash_late": "{0} sub-stashes first seen late (earlier deposits not counted)",
   "lt.stash_missing": "{0}: not found in this stash",
   "lt.stash_untrack": "Untrack",
-  "lt.stash_hint": "Only the currency tab and normal / quad tabs (private stash) and normal guild tabs can be tracked. Ticking or unticking starts a new session.",
+  "lt.stash_hint": "Only currency and normal / quad tabs can be tracked (private and guild stash). Ticking or unticking starts a new session.",
   "lt.poe_ninja": "poe.ninja",
   "lt.tab_personal": "Personal",
   "lt.tab_stash": "Stash",

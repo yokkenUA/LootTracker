@@ -106,11 +106,25 @@ namespace LootTracker
         // Scope (user 2026-12-24): only the currency tab and plain normal/quad tabs are trackable — one
         // inventory of type 0x12 (currency) or 0x4C (normal/quad). Specialised tabs (fragment, map, unique,
         // essence, runes...) have sub-stashes / affinity deposits into unloaded parts and are not supported.
-        // Guild stash (layout identical to the private one): plain guild tabs = type 0x40 (12x12), inventory
-        // ids 0x80000000.. (bit 31 set). Guild currency / special tabs are not supported.
-        private static readonly HashSet<int> SupportedInvTypes = new() { 0x12, 0x4C, 0x40 };
-        private const uint GuildInventoryIdBit = 0x80000000u;
-        // Kind of the open stash, learned from the open tab's inventory id (null = not known yet / closed).
+        private static readonly HashSet<int> SupportedInvTypes = new() { 0x12, 0x4C };
+
+        // Guild stash (tester capture 2026-12-26, game 1.0.1). Same panel layout as the private stash, but
+        // the guild tab inventories are NOT in PlayerInventories: the stash panel holds a holder object at
+        // +0x690 (its address survives zone changes) with +0x18 = PlayerData and +0x28 = vector<Entry*>;
+        // Entry +0x00 = holder, +0x08 = InventoryStruct (same layout and types as private tabs: currency 0x12,
+        // normal 0x4C). Entries are appended per tab as it is opened and cleared on a zone change; the counts
+        // update live while the stash is closed. PlayerInventories ids 0x80000000.. are NOT guild tabs.
+        private const int StashPanelGuildHolderOffset = 0x690;
+        private const int GuildHolderPlayerDataOffset = 0x18;
+        private const int GuildHolderEntryVecOffset = 0x28;
+        private const int GuildEntryInventoryOffset = 0x08;
+        private const int GuildMaxEntries = 64;
+        // Validated holders (private and guild panels may each have one; private inventories are filtered out
+        // because they are already in PlayerInventories). Kept across zones, dropped when they stop validating.
+        private readonly HashSet<IntPtr> guildHolders = new();
+        private IntPtr lastPlayerData;
+        private readonly HashSet<IntPtr> stashGuildInvs = new();
+        // Kind of the open stash, learned from the open tab's inventory (null = not known yet / closed).
         private bool? stashIsGuild;
         private string? supportTabKey;
         private long supportInvSig;
@@ -730,6 +744,7 @@ namespace LootTracker
             if ((visible && now >= this.nextStashInvListUtc) || readDue)
             {
                 this.nextStashInvListUtc = now.AddMilliseconds(250);
+                if (visible) this.ProbeGuildHolder();
                 this.RefreshStashInvList(now);
             }
 
@@ -816,11 +831,32 @@ namespace LootTracker
             long sig = list.Count;
             foreach (var (id, ptr) in list)
             {
-                // Unsigned: guild stash ids have bit 31 set (negative as int).
-                if ((uint)id >= (uint)FirstDynamicInventoryId && ptr != IntPtr.Zero && this.stashKnownSet.Add(ptr))
+                // Signed on purpose: ids 0x80000000.. (negative) are not stash tabs.
+                if (id >= FirstDynamicInventoryId && ptr != IntPtr.Zero && this.stashKnownSet.Add(ptr))
                 {
                     sig = unchecked((sig * 1000003) + ptr.ToInt64());
                     if (!this.stashInvFirstSeen.ContainsKey(ptr)) this.stashInvFirstSeen[ptr] = now;
+                }
+            }
+
+            // Guild tab inventories (not in PlayerInventories): from the cached holder, re-validated each time.
+            this.stashGuildInvs.Clear();
+            foreach (var holder in this.guildHolders.ToList())
+            {
+                if (!this.TryReadGuildHolder(holder, out var guildInvs))
+                {
+                    this.guildHolders.Remove(holder);
+                }
+                else
+                {
+                    foreach (var ptr in guildInvs)
+                    {
+                        if (this.stashKnownSet.Contains(ptr)) continue; // a private inventory, not a guild one
+                        this.stashGuildInvs.Add(ptr);
+                        this.stashKnownSet.Add(ptr);
+                        sig = unchecked((sig * 1000003) + ptr.ToInt64());
+                        if (!this.stashInvFirstSeen.ContainsKey(ptr)) this.stashInvFirstSeen[ptr] = now;
+                    }
                 }
             }
 
@@ -832,6 +868,65 @@ namespace LootTracker
             }
 
             this.stashInvSig = sig;
+        }
+
+        // Validates a guild-holder candidate (+0x18 == current PlayerData, every entry points back to the holder)
+        // and returns its inventories. Zero entries is valid (cleared on a zone change, filled as tabs open).
+        private bool TryReadGuildHolder(IntPtr holder, out List<IntPtr> invs)
+        {
+            invs = new List<IntPtr>();
+            ulong u = (ulong)holder;
+            if (u < 0x10000 || u > 0x7FFFFFFFFFFF || this.lastPlayerData == IntPtr.Zero ||
+                this.ReadPtr(holder + GuildHolderPlayerDataOffset) != this.lastPlayerData ||
+                !this.TryReadStdVector(holder + GuildHolderEntryVecOffset, out var begin, out var end))
+            {
+                return false;
+            }
+
+            long bytes = (long)end - (long)begin;
+            if (bytes == 0)
+            {
+                return true;
+            }
+
+            if (bytes < 0 || (bytes % 8) != 0 || bytes / 8 > GuildMaxEntries)
+            {
+                return false;
+            }
+
+            for (long i = 0; i < bytes / 8; i++)
+            {
+                IntPtr entry = this.ReadPtr(begin + (int)(i * 8));
+                if (entry == IntPtr.Zero || this.ReadPtr(entry) != holder)
+                {
+                    return false;
+                }
+
+                IntPtr inv = this.ReadPtr(entry + GuildEntryInventoryOffset);
+                if (inv == IntPtr.Zero)
+                {
+                    return false;
+                }
+
+                invs.Add(inv);
+            }
+
+            return true;
+        }
+
+        // While a stash panel is open, pick up its guild holder (+0x690) if it validates.
+        private void ProbeGuildHolder()
+        {
+            if (!this.TryGetStashPanel(out var panel, out _))
+            {
+                return;
+            }
+
+            IntPtr cand = this.ReadPtr(panel + StashPanelGuildHolderOffset);
+            if (this.guildHolders.Count < 4 && !this.guildHolders.Contains(cand) && this.TryReadGuildHolder(cand, out _))
+            {
+                this.guildHolders.Add(cand);
+            }
         }
 
         // R7: a stash inventory appended < 10 s ago that no tab owns yet.
@@ -858,13 +953,7 @@ namespace LootTracker
             }
 
             int type = this.ReadInt(invs[0] + InvTypeOffset) & 0xFFFF;
-            uint id = 0;
-            foreach (var (iid, ptr) in this.stashInvList)
-            {
-                if (ptr == invs[0]) { id = (uint)iid; break; }
-            }
-
-            bool guild = (id & GuildInventoryIdBit) != 0;
+            bool guild = this.stashGuildInvs.Contains(invs[0]);
             if (this.stashIsGuild != guild)
             {
                 // Kind changed (or first known): TabKeys change prefix; recompute next tick.
@@ -875,8 +964,8 @@ namespace LootTracker
             if (guild)
             {
                 int count = this.ReadInt(invs[0] + 0x190);
-                this.StashLogOnce($"guild:{tab.Index}:{id:X}:{count}",
-                    $"guild tab {tab.Index} \"{tab.Name}\": inventory {id:X8} type {type:X} items {count} → {(SupportedInvTypes.Contains(type) ? "supported" : "not supported")}");
+                this.StashLogOnce($"guild:{tab.Index}:{invs[0].ToInt64():X}",
+                    $"guild tab {tab.Index} \"{tab.Name}\": inventory {invs[0].ToInt64():X} type {type:X} items {count} → {(SupportedInvTypes.Contains(type) ? "supported" : "not supported")}");
             }
 
             return SupportedInvTypes.Contains(type);
@@ -916,7 +1005,7 @@ namespace LootTracker
             }
 
             var present = new HashSet<IntPtr>();
-            foreach (var (_, ptr) in this.stashInvList) present.Add(ptr);
+            foreach (var ptr in this.stashKnownSet) present.Add(ptr); // private (PlayerInventories) + guild
 
             var must = new List<KeyValuePair<IntPtr, (string TabKey, string SubKey)>>();
             var rest = new List<KeyValuePair<IntPtr, (string TabKey, string SubKey)>>();
@@ -1185,7 +1274,7 @@ namespace LootTracker
 
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip(this.L("lt.stash_hint", "Only the currency tab and normal / quad tabs (private stash) and normal guild tabs can be tracked. Ticking or unticking starts a new session."));
+                ImGui.SetTooltip(this.L("lt.stash_hint", "Only currency and normal / quad tabs can be tracked (private and guild stash). Ticking or unticking starts a new session."));
             }
 
             // Tracked keys the open stash no longer has (renamed/moved) are excluded from "all tabs" (A10).
